@@ -10,7 +10,7 @@ Leave `petal` open in a corner of your screen. Each half hour you spend at your 
 
 ## Install
 
-**macOS 13 or later**, Apple Silicon or Intel:
+**macOS 13 or later**, Apple Silicon or Intel, in Terminal:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/binaryofbaaj/petal/main/install.sh | sh
@@ -22,9 +22,15 @@ Then open a new terminal tab and run:
 petal
 ```
 
-**From source:** `git clone https://github.com/binaryofbaaj/petal && cd petal && make install`
+**Windows 10 or 11**, in PowerShell or Windows Terminal:
 
-**Uninstall:** `rm ~/.local/bin/petal && rm -rf ~/.local/state/petal`
+```powershell
+irm https://raw.githubusercontent.com/binaryofbaaj/petal/main/install.ps1 | iex
+```
+
+**From source:** `git clone https://github.com/binaryofbaaj/petal && cd petal && make install` (on Windows, with [Swift](https://www.swift.org/install/windows/) installed: `.\build.ps1`)
+
+**Uninstall:** `rm ~/.local/bin/petal && rm -rf ~/.local/state/petal` (on Windows: `Remove-Item -Recurse $env:LOCALAPPDATA\Programs\petal`)
 
 ## Use
 
@@ -59,4 +65,5 @@ petal --replant         # start again from a new seed
 make            # .build/petal
 make install    # ~/.local/bin/petal
 make dist       # universal release package: dist/petal-macos.tar.gz
+.\build.ps1 -Package   # Windows release package: dist\petal-windows-x64.zip
 ```

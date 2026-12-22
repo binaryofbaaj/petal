@@ -1,34 +1,25 @@
 import Foundation
-import IOKit
 
 // ---------------------------------------------------------------- terminal
 
 private var quitFlag: sig_atomic_t = 0
 
 private final class Terminal {
-    private var saved = termios()
     private var active = false
     func open() {
-        guard tcgetattr(STDIN_FILENO, &saved) == 0 else { return }
-        var mode = saved
-        mode.c_lflag &= ~tcflag_t(ICANON | ECHO)
-        tcsetattr(STDIN_FILENO, TCSANOW, &mode)
+        guard Console.rawMode(true) else { return }
         active = true
         write("\u{1b}[?1049h\u{1b}[?25l\u{1b}[?7l\u{1b}[2J")
     }
     func close() {
         guard active else { return }
         write("\u{1b}[0m\u{1b}[?7h\u{1b}[?25h\u{1b}[?1049l")
-        tcsetattr(STDIN_FILENO, TCSANOW, &saved)
+        Console.rawMode(false)
         active = false
     }
     func keys() -> [UInt8] {
-        var item = pollfd(fd: STDIN_FILENO, events: Int16(POLLIN), revents: 0)
-        guard poll(&item, 1, 0) > 0 else { return [] }
-        var bytes = [UInt8](repeating: 0, count: 32)
-        let n = read(STDIN_FILENO, &bytes, bytes.count)
-        guard n > 0 else { return [113] }
-        let chunk = Array(bytes.prefix(n))
+        guard let chunk = Console.readKeys(max: 32) else { return [113] }
+        guard !chunk.isEmpty else { return [] }
         if chunk == [27] { return [113] }
         return chunk.filter { $0 != 27 && $0 != 91 }
     }
@@ -37,19 +28,8 @@ private final class Terminal {
 private func write(_ s: String) { FileHandle.standardOutput.write(Data(s.utf8)) }
 
 private func terminalSize() -> (Int, Int) {
-    var size = winsize()
-    _ = ioctl(STDOUT_FILENO, TIOCGWINSZ, &size)
+    let size = Console.windowSize()
     return (size.ws_col > 0 ? min(240, Int(size.ws_col)) : 100, size.ws_row > 0 ? min(90, Int(size.ws_row)) : 30)
-}
-
-// Seconds since the last keyboard or mouse input anywhere on the Mac.
-private func idleSeconds() -> Double? {
-    let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOHIDSystem"))
-    guard service != 0 else { return nil }
-    defer { IOObjectRelease(service) }
-    guard let value = IORegistryEntryCreateCFProperty(service, "HIDIdleTime" as CFString, kCFAllocatorDefault, 0)?
-        .takeRetainedValue() as? NSNumber else { return nil }
-    return value.doubleValue / 1_000_000_000
 }
 
 // ---------------------------------------------------------------- words
@@ -100,6 +80,7 @@ private func compose(_ w: Int, _ h: Int, scene: inout Scene, garden: Garden, sea
     """
 
     static func main() {
+        Console.setup()
         var args = Array(CommandLine.arguments.dropFirst())
         if args.contains("--help") || args.contains("-h") { print(usage); return }
         var garden = Garden.load()
@@ -123,9 +104,9 @@ private func compose(_ w: Int, _ h: Int, scene: inout Scene, garden: Garden, sea
 
         var scene = Scene(seed: garden.seed)
         let color = ProcessInfo.processInfo.environment["NO_COLOR"] == nil
-        let tty = isatty(STDOUT_FILENO) == 1
+        let tty = Console.stdoutIsTTY
 
-        if once || !tty || isatty(STDIN_FILENO) != 1 {
+        if once || !tty || !Console.stdinIsTTY {
             let env = ProcessInfo.processInfo.environment
             var (w, h) = tty ? terminalSize() : (100, 32)
             if let c = env["COLUMNS"].flatMap(Int.init), let l = env["LINES"].flatMap(Int.init) { (w, h) = (c, l) }
@@ -139,9 +120,7 @@ private func compose(_ w: Int, _ h: Int, scene: inout Scene, garden: Garden, sea
             return
         }
 
-        signal(SIGINT) { _ in quitFlag = 1 }
-        signal(SIGTERM) { _ in quitFlag = 1 }
-        signal(SIGHUP) { _ in quitFlag = 1 }
+        Console.onQuit { _ in quitFlag = 1 }
         let terminal = Terminal()
         terminal.open()
         defer { terminal.close(); if !preview { garden.save() } }
@@ -164,7 +143,7 @@ private func compose(_ w: Int, _ h: Int, scene: inout Scene, garden: Garden, sea
             }
             let now = ProcessInfo.processInfo.systemUptime
             let dt = now - last; last = now
-            if now - idleCheckedAt > 2 { idle = idleSeconds() ?? 0; idleCheckedAt = now }
+            if now - idleCheckedAt > 2 { idle = Console.idleSeconds() ?? 0; idleCheckedAt = now }
             let resting = idle > 300
             if !preview && idle < 120 { garden.hours += dt / 3600 }
             if !preview && now - savedAt > 60 { garden.save(); savedAt = now }
@@ -176,7 +155,7 @@ private func compose(_ w: Int, _ h: Int, scene: inout Scene, garden: Garden, sea
             write(clear + "\u{1b}[H" + compose(s.0, s.1, scene: &scene, garden: garden, season: season, resting: resting,
                                                preview: preview || previewSeason != nil || forced != nil,
                                                time: now - start, shake: shake, color: color, hints: true))
-            usleep(100_000)
+            Console.sleep(100_000)
         }
     }
 
